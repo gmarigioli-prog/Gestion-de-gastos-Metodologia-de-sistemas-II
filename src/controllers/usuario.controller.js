@@ -1,194 +1,56 @@
-// Controlador de usuarios. Maneja las operaciones CRUD para los usuarios.
-// Actualmente, los datos de los usuarios se almacenan en un archivo JSON local. En el futuro, se puede migrar a una base de datos.
+const usuarioService = require('../services/usuario.service')
 
-const fs = require('fs').promises
+const estadosHttp = {
+  VALIDATION_ERROR: 400,
+  NOT_FOUND: 404,
+  PERSISTENCE_ERROR: 500
+}
 
-const getUsuarioAll = async (req, res) => {
-  try {
-    const data = await fs.readFile('./data/usuarios.json', 'utf8')
-    const usuarios = JSON.parse(data)
+function responderResultado(res, resultado, respuestaExitosa) {
+  if (!resultado.ok) {
+    const status = estadosHttp[resultado.code] || 500
+    const body = resultado.code === 'NOT_FOUND'
+      ? { msg: resultado.message }
+      : { error: resultado.message }
 
-    return res.status(200).json(usuarios)
-  } catch (error) {
-    console.log(error)
-    return res
-      .status(500)
-      .json({ error: 'No se pudieron obtener los datos de los usuarios' })
+    return res.status(status).json(body)
   }
+
+  return respuestaExitosa(resultado.value)
+}
+
+const getUsuarioAll = async (_req, res) => {
+  const resultado = await usuarioService.listar()
+  return responderResultado(res, resultado, (usuarios) => res.status(200).json(usuarios))
 }
 
 const getUsuarioById = async (req, res) => {
-  try {
-    const data = await fs.readFile('./data/usuarios.json', 'utf8')
-    const usuarios = JSON.parse(data)
-
-    const { id } = req.params
-
-    const usuarioId = usuarios.find(
-      (u) => u.id === Number(id)
-    )
-
-    if (!usuarioId) {
-      return res
-        .status(404)
-        .json({ msg: `No existe el usuario con el id ${id}` })
-    }
-
-    return res.status(200).json(usuarioId)
-  } catch (error) {
-    console.log(error)
-    return res.status(500).json({
-      error: 'No se pudo obtener el detalle del usuario'
-    })
-  }
+  const resultado = await usuarioService.buscarPorId(Number(req.params.id))
+  return responderResultado(res, resultado, (usuario) => res.status(200).json(usuario))
 }
 
 const postNewUsuario = async (req, res) => {
-  try {
-    const { nombre, apellido, email } = req.body
-    if (
-      typeof nombre !== 'string' ||
-      nombre.trim() === '' ||
-      typeof apellido !== 'string' ||
-      apellido.trim() === '' ||
-      typeof email !== 'string' ||
-      email.trim() === ''
-    ) {
-      return res.status(400).json({
-        error: 'Nombre, apellido y email son obligatorios'
-      })
-    }
-
-    const data = await fs.readFile('./data/usuarios.json', 'utf8')
-    const usuarios = JSON.parse(data)
-
-    const ids = usuarios.map((usuario) => usuario.id)
-    const nuevoId = (ids.length > 0 ? Math.max(...ids) : 0) + 1
-
-    const nuevoUsuario = {
-      id: nuevoId,
-      nombre,
-      apellido,
-      email,
-      fechaAlta: new Date().toISOString().split('T')[0],
-      modificacion: new Date().toISOString().split('T')[0],
-      isActive: true
-    }
-
-    usuarios.push(nuevoUsuario)
-
-    await fs.writeFile(
-      './data/usuarios.json',
-      JSON.stringify(usuarios, null, 2),
-      'utf8'
-    )
-
-    return res.status(201).json({
-      msg: 'Usuario creado correctamente',
-      usuario: nuevoUsuario
-    })
-  } catch (error) {
-    console.log(error)
-
-    return res.status(500).json({
-      error: 'No se pudo crear el usuario'
-    })
-  }
+  const resultado = await usuarioService.crear(req.body)
+  return responderResultado(res, resultado, (usuario) => res.status(201).json({
+    msg: 'Usuario creado correctamente',
+    usuario
+  }))
 }
 
 const putUsuarioById = async (req, res) => {
-  try {
-    const { id } = req.params
-    const { nombre, apellido, email, isActive } = req.body
-    if (
-      typeof nombre === 'undefined' &&
-      typeof apellido === 'undefined' &&
-      typeof email === 'undefined' &&
-      typeof isActive === 'undefined'
-    ) {
-      return res.status(400).json({
-        error: 'Se requiere al menos un campo para actualizar'
-      })
-    }
-
-    const data = await fs.readFile('./data/usuarios.json', 'utf8')
-    const usuarios = JSON.parse(data)
-
-    const index = usuarios.findIndex(
-      (usuario) => usuario.id === Number(id)
-    )
-
-    if (index === -1) {
-      return res.status(404).json({
-        msg: `No existe el usuario con id ${id}`
-      })
-    }
-
-    if (nombre) usuarios[index].nombre = nombre
-    if (apellido) usuarios[index].apellido = apellido
-    if (email) usuarios[index].email = email
-    if (isActive !== undefined) usuarios[index].isActive = isActive
-
-    usuarios[index].modificacion =
-      new Date().toISOString().split('T')[0]
-
-    await fs.writeFile(
-      './data/usuarios.json',
-      JSON.stringify(usuarios, null, 2),
-      'utf8'
-    )
-
-    return res.status(200).json({
-      msg: 'Usuario modificado correctamente',
-      usuario: usuarios[index]
-    })
-  } catch (error) {
-    console.log(error)
-
-    return res.status(500).json({
-      error: 'No se pudo modificar el usuario'
-    })
-  }
+  const resultado = await usuarioService.actualizar(Number(req.params.id), req.body)
+  return responderResultado(res, resultado, (usuario) => res.status(200).json({
+    msg: 'Usuario modificado correctamente',
+    usuario
+  }))
 }
 
 const deleteUsuarioById = async (req, res) => {
-  try {
-    const { id } = req.params
-
-    const data = await fs.readFile('./data/usuarios.json', 'utf8')
-    const usuarios = JSON.parse(data)
-
-    const index = usuarios.findIndex(
-      (usuario) => usuario.id === Number(id)
-    )
-
-    if (index === -1) {
-      return res.status(404).json({
-        msg: `No existe el usuario con id ${id}`
-      })
-    }
-
-    const usuarioEliminado = usuarios[index]
-
-    usuarios.splice(index, 1)
-
-    await fs.writeFile(
-      './data/usuarios.json',
-      JSON.stringify(usuarios, null, 2),
-      'utf8'
-    )
-
-    return res.status(200).json({
-      msg: 'Usuario eliminado correctamente',
-      usuario: usuarioEliminado
-    })
-  } catch (error) {
-    console.log(error)
-
-    return res.status(500).json({
-      error: 'No se pudo eliminar el usuario'
-    })
-  }
+  const resultado = await usuarioService.eliminar(Number(req.params.id))
+  return responderResultado(res, resultado, (usuario) => res.status(200).json({
+    msg: 'Usuario eliminado correctamente',
+    usuario
+  }))
 }
 
 module.exports = {

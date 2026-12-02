@@ -143,7 +143,7 @@ describe('usuario.controller', () => {
         modificacion: '2026-11-27'
       });
       expect(mocks.writeFile).toHaveBeenCalledWith(
-        './data/usuarios.json',
+        expect.stringMatching(/[\\/]data[\\/]usuarios\.json$/),
         expect.stringContaining('"id": 3'),
         'utf8'
       );
@@ -263,7 +263,7 @@ describe('usuario.controller', () => {
       expect(res.statusCode).toBe(200);
       expect(res.body.usuario).toEqual(usuarios[0]);
       expect(mocks.writeFile).toHaveBeenCalledWith(
-        './data/usuarios.json',
+        expect.stringMatching(/[\\/]data[\\/]usuarios\.json$/),
         expect.not.stringContaining('"id": 1'),
         'utf8'
       );

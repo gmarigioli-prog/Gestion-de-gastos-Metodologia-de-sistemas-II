@@ -19,7 +19,7 @@ El proyecto se desarrolla como parte de la materia **Metodología de Sistemas II
 - Listado de actividad ordenado por la fecha de registro.
 - Formato de moneda y fechas para Argentina.
 
-> Los datos creados desde la interfaz se almacenan exclusivamente en el `localStorage` del navegador. No existe actualmente una conexión activa con una base de datos ni una API del servidor para los movimientos financieros.
+> Los datos creados desde la interfaz se almacenan exclusivamente en el `localStorage` del navegador. No existe actualmente una conexión activa con una base de datos ni una API del servidor para los movimientos financieros. El módulo CRUD de usuarios del servidor usa un repositorio JSON local como adaptador; todavía no está conectado a la interfaz ni a SQLite.
 
 ## Tecnologías
 
@@ -124,10 +124,13 @@ Las pruebas cubren el modelo de usuario, el controlador de usuarios, las rutas y
 │   ├── index.html    # Interfaz de autenticación y movimientos
 │   └── styles.css    # Estilos de la aplicación
 ├── src/
-│   ├── controllers/  # Operaciones CRUD sobre usuarios
+│   ├── controllers/  # Traducción entre HTTP y resultados del servicio
 │   ├── factories/    # Factory de notificaciones
+│   ├── middlewares/  # Middleware de autenticación (pendiente de integrar)
 │   ├── models/       # Modelo de usuario
-│   ├── routes/       # Rutas CRUD de usuarios
+│   ├── repositories/ # Persistencia de usuarios, aislada del servicio
+│   ├── routes/       # Rutas CRUD y validación de entrada
+│   ├── services/     # Reglas de los casos de uso de usuarios
 │   └── index.js      # Servidor Express y archivos estáticos
 ├── tests/
 │   ├── integration/  # Pruebas de integración
@@ -140,7 +143,7 @@ Las pruebas cubren el modelo de usuario, el controlador de usuarios, las rutas y
 
 ## Estado y próximos pasos
 
-El proyecto cuenta con una interfaz funcional y una base modular en el servidor. Entre las mejoras previstas se encuentran:
+El proyecto cuenta con una interfaz funcional y una base modular en el servidor. El repositorio de usuarios encapsula el almacenamiento JSON para poder reemplazarlo por SQLite/Prisma sin acoplar la lógica del caso de uso. La autenticación de la API aún está diferida; las rutas CRUD validan la entrada, pero no están montadas en el servidor web. Entre las mejoras previstas se encuentran:
 
 - Integrar usuarios y movimientos con una base de datos y un backend completo.
 - Proteger rutas y autenticar usuarios con JWT.
