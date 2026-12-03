@@ -1,11 +1,25 @@
-const USERS_KEY = "finanzapp-usuarios";
-const SESSION_KEY = "finanzapp-sesion";
-const movementsKey = (username) => `finanzapp-movimientos:${username}`;
-
+/*
+ * Lógica del front.
+ * - Maneja las dos pantallas: login/registro y la de movimientos, y alterna
+ *   entre ellas según haya o no una sesión iniciada.
+ * - api(): función que envuelve fetch para hablar con el servidor, enviando
+ *   la cookie de sesión y convirtiendo los errores en excepciones con su mensaje.
+ * - Al cargar, consulta /api/auth/me: si la sesión sigue vigente entra
+ *   directo a la app, y si no muestra el login.
+ * - Acciones: registrarse, iniciar y cerrar sesión (/api/auth), cargar
+ *   movimientos y deshacer el último (/api/movements).
+ * - No guarda nada en el navegador: los movimientos y los totales llegan
+ *   calculados desde el servidor y render() solo los dibuja.
+ * - formatMoney y formatDate dan formato argentino (es-AR), y escapeHtml
+ *   evita que lo escrito por el usuario se interprete como HTML.
+ * Trabaja junto con index.html (los elementos que busca por id) y con las
+ * rutas definidas en el servidor.
+ */
 const authScreen = document.querySelector("#auth-screen");
 const appScreen = document.querySelector("#app");
 const authForm = document.querySelector("#auth-form");
 const authError = document.querySelector("#auth-error");
+const appError = document.querySelector("#app-error");
 const userLabel = document.querySelector("#user-label");
 const logoutButton = document.querySelector("#logout-button");
 const undoButton = document.querySelector("#undo-button");
@@ -14,18 +28,26 @@ const list = document.querySelector("#movement-list");
 const emptyState = document.querySelector("#empty-state");
 const dateInput = document.querySelector("#movement-date");
 
-let currentUser = null;
 let movements = [];
-let movementMementos = [];
+let totals = { ingreso: 0, gasto: 0, ahorro: 0 };
 let isRegisterMode = false;
 
-/*  Sesion */
-
-const savedUser = localStorage.getItem(SESSION_KEY);
-if (savedUser && loadUsers()[savedUser]) {
-  startApp(savedUser);
-} else {
-  showAuth();
+async function api(url, options = {}) {
+  const response = await fetch(url, {
+    ...options,
+    credentials: "same-origin",
+    headers: {
+      ...(options.body ? { "Content-Type": "application/json" } : {}),
+      ...options.headers
+    }
+  });
+  const data = response.status === 204 ? null : await response.json();
+  if (!response.ok) {
+    const error = new Error(data?.error || "No se pudo completar la solicitud.");
+    error.status = response.status;
+    throw error;
+  }
+  return data;
 }
 
 document.querySelector("#auth-switch").addEventListener("click", () => {
@@ -34,30 +56,32 @@ document.querySelector("#auth-switch").addEventListener("click", () => {
 
 authForm.addEventListener("submit", async (event) => {
   event.preventDefault();
-  const username = document.querySelector("#auth-username").value.trim().toLowerCase();
+  const username = document.querySelector("#auth-username").value;
   const password = document.querySelector("#auth-password").value;
-  const users = loadUsers();
-  const hash = await hashPassword(username, password);
+  const endpoint = isRegisterMode ? "/api/auth/register" : "/api/auth/login";
 
-  if (isRegisterMode) {
-    if (users[username]) return showAuthError("Ese usuario ya existe.");
-    users[username] = { hash };
-    localStorage.setItem(USERS_KEY, JSON.stringify(users));
-  } else if (!users[username] || users[username].hash !== hash) {
-    return showAuthError("Usuario o contraseña incorrectos.");
+  try {
+    const user = await api(endpoint, {
+      method: "POST",
+      body: JSON.stringify({ username, password })
+    });
+    authForm.reset();
+    authError.hidden = true;
+    await startApp(user);
+  } catch (error) {
+    showAuthError(error.message);
   }
-
-  localStorage.setItem(SESSION_KEY, username);
-  authForm.reset();
-  startApp(username);
 });
 
-logoutButton.addEventListener("click", () => {
-  localStorage.removeItem(SESSION_KEY);
-  currentUser = null;
-  movements = [];
-  movementMementos = [];
-  showAuth();
+logoutButton.addEventListener("click", async () => {
+  try {
+    await api("/api/auth/logout", { method: "POST" });
+    movements = [];
+    totals = { ingreso: 0, gasto: 0, ahorro: 0 };
+    showAuth();
+  } catch (error) {
+    showAppError(error.message);
+  }
 });
 
 function setAuthMode(register) {
@@ -75,7 +99,7 @@ function showAuth() {
   authScreen.hidden = false;
   appScreen.hidden = true;
   logoutButton.hidden = true;
-  userLabel.textContent = "Demo local";
+  userLabel.textContent = "Iniciá sesión";
 }
 
 function showAuthError(message) {
@@ -83,99 +107,73 @@ function showAuthError(message) {
   authError.hidden = false;
 }
 
-function startApp(username) {
-  currentUser = username;
-  movements = loadMovements();
-  movementMementos = [];
+function showAppError(message) {
+  appError.textContent = message;
+  appError.hidden = false;
+}
+
+async function startApp(user) {
   authScreen.hidden = true;
   appScreen.hidden = false;
   logoutButton.hidden = false;
-  userLabel.textContent = `Hola, ${username}`;
+  userLabel.textContent = `Hola, ${user.username}`;
   dateInput.value = new Date().toISOString().slice(0, 10);
+  await refreshMovements();
+}
+
+async function refreshMovements() {
+  const data = await api("/api/movements");
+  movements = data.movements;
+  totals = data.totals;
+  appError.hidden = true;
   render();
 }
 
-function loadUsers() {
-  try {
-    return JSON.parse(localStorage.getItem(USERS_KEY)) || {};
-  } catch {
-    return {};
-  }
-}
-
-async function hashPassword(username, password) {
-  const data = new TextEncoder().encode(`${username}:${password}`);
-  const buffer = await crypto.subtle.digest("SHA-256", data);
-  return Array.from(new Uint8Array(buffer))
-    .map((byte) => byte.toString(16).padStart(2, "0"))
-    .join("");
-}
-
-/* Movimientos por usuario */
-
-form.addEventListener("submit", (event) => {
+form.addEventListener("submit", async (event) => {
   event.preventDefault();
-
-  movementMementos.push(createMovementMemento());
   const movement = {
-    id: crypto.randomUUID(),
     type: document.querySelector("#movement-type").value,
-    description: document.querySelector("#movement-description").value.trim(),
+    description: document.querySelector("#movement-description").value,
     amount: Number(document.querySelector("#movement-amount").value),
     date: dateInput.value
   };
 
-  movements = [movement, ...movements];
-  saveMovements();
-  form.reset();
-  dateInput.value = new Date().toISOString().slice(0, 10);
-  render();
-});
-
-undoButton.addEventListener("click", () => {
-  const memento = movementMementos.pop();
-  if (!memento) return;
-
-  movements = restoreMovementMemento(memento);
-  saveMovements();
-  render();
-});
-
-function loadMovements() {
   try {
-    return JSON.parse(localStorage.getItem(movementsKey(currentUser))) || [];
-  } catch {
-    return [];
+    const data = await api("/api/movements", {
+      method: "POST",
+      body: JSON.stringify(movement)
+    });
+    movements = data.movements;
+    totals = data.totals;
+    appError.hidden = true;
+    form.reset();
+    dateInput.value = new Date().toISOString().slice(0, 10);
+    render();
+  } catch (error) {
+    showAppError(error.message);
   }
-}
+});
 
-function saveMovements() {
-  localStorage.setItem(movementsKey(currentUser), JSON.stringify(movements));
-}
-
-function createMovementMemento() {
-  return movements.map((movement) => ({ ...movement }));
-}
-
-function restoreMovementMemento(memento) {
-  return memento.map((movement) => ({ ...movement }));
-}
-
-/* Render */
+undoButton.addEventListener("click", async () => {
+  try {
+    const data = await api("/api/movements/undo", { method: "POST" });
+    movements = data.movements;
+    totals = data.totals;
+    appError.hidden = true;
+    render();
+  } catch (error) {
+    showAppError(error.message);
+  }
+});
 
 function render() {
-  const totals = movements.reduce((result, movement) => {
-    result[movement.type] += movement.amount;
-    return result;
-  }, { ingreso: 0, gasto: 0, ahorro: 0 });
-
   document.querySelector("#income-total").textContent = formatMoney(totals.ingreso);
   document.querySelector("#expense-total").textContent = formatMoney(totals.gasto);
   document.querySelector("#savings-total").textContent = formatMoney(totals.ahorro);
-  document.querySelector("#balance").textContent = formatMoney(totals.ingreso - totals.gasto - totals.ahorro);
+  document.querySelector("#balance").textContent = formatMoney(totals.balance);
   emptyState.hidden = movements.length > 0;
   list.innerHTML = movements.map(renderMovement).join("");
-  undoButton.disabled = movementMementos.length === 0;
+  undoButton.disabled = movements.length === 0;
 }
 
 function renderMovement(movement) {
@@ -210,3 +208,10 @@ function escapeHtml(value) {
     "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#039;"
   }[character]));
 }
+
+api("/api/auth/me")
+  .then(startApp)
+  .catch((error) => {
+    showAuth();
+    if (error.status !== 401) showAuthError(error.message);
+  });

@@ -1,25 +1,22 @@
 # FinanzApp - Gestor personal de gastos
 
-Aplicación web para registrar y visualizar movimientos financieros personales. Permite crear una cuenta local, iniciar sesión y llevar un control separado de **ingresos, gastos y ahorros** desde el navegador.
+Aplicación web para registrar y visualizar movimientos financieros personales. Permite crear una cuenta, iniciar sesión y llevar un control separado de **ingresos, gastos y ahorros**. Los usuarios, sesiones y movimientos se guardan en SQLite y el servidor entrega a cada usuario únicamente sus propios movimientos.
 
 El proyecto se desarrolla como parte de la materia **Metodología de Sistemas II** de la Tecnicatura Universitaria en Programación de la UTN durante el año 2026.
 
 ## Funcionalidades
 
-- Registro e inicio de sesión de usuarios en el navegador.
-- Sesión persistida con `localStorage`.
-- Contraseña representada mediante un hash SHA-256 generado en el cliente.
+- Registro e inicio de sesión gestionados por el servidor.
+- Sesión autenticada mediante una cookie `HttpOnly`; el navegador no almacena credenciales ni tokens.
 - Registro de ingresos, gastos y ahorros.
 - Cálculo automático de:
   - Balance disponible.
   - Total de ingresos.
   - Total de gastos.
   - Total de ahorros.
-- Separación de movimientos por usuario.
+- Separación de movimientos por usuario validada por el servidor.
 - Listado de actividad ordenado por la fecha de registro.
 - Formato de moneda y fechas para Argentina.
-
-> Los datos creados desde la interfaz se almacenan exclusivamente en el `localStorage` del navegador. No existe actualmente una conexión activa con una base de datos ni una API del servidor para los movimientos financieros.
 
 ## Tecnologías
 
@@ -28,7 +25,8 @@ El proyecto se desarrolla como parte de la materia **Metodología de Sistemas II
 - JavaScript
 - HTML y CSS
 - Vitest
-- Prisma y JWT como dependencias preparadas para una futura integración
+- SQLite con consultas SQL directas mediante `better-sqlite3`
+- bcryptjs para el hash de contraseñas
 
 ## Requisitos
 
@@ -51,9 +49,17 @@ cd Gestion-de-gastos-Metodologia-de-sistemas-II
 npm install
 ```
 
+3. Configurar la ubicación de la base de datos:
+
+```powershell
+Copy-Item .env.example .env
+```
+
+La base y sus tablas se crean automáticamente al iniciar el servidor. `DATABASE_PATH` apunta por defecto a `data/finanzapp.db`.
+
 ## Ejecución
 
-Iniciar el servidor con recarga automática:
+Iniciar el servidor con recarga automática (o usar `npm start` sin recarga):
 
 ```bash
 npm run dev
@@ -72,6 +78,20 @@ La aplicación expone además el endpoint de estado:
 ```text
 GET /health
 ```
+
+La API autenticada usa estos endpoints:
+
+```text
+POST /api/auth/register
+POST /api/auth/login
+POST /api/auth/logout
+GET  /api/auth/me
+GET  /api/movements
+POST /api/movements
+POST /api/movements/undo
+```
+
+Las rutas de movimientos requieren la cookie de sesión y toman la identidad del usuario desde esa sesión, no desde los datos enviados por el navegador. Los totales también se calculan en el servidor.
 
 Respuesta:
 
@@ -103,7 +123,7 @@ npm start
 5. Consultar el balance y los totales calculados en la pantalla principal.
 6. Cerrar sesión desde el encabezado cuando corresponda.
 
-Los usuarios y movimientos quedan vinculados al perfil activo en el navegador. Borrar los datos del sitio elimina esta información local.
+Los usuarios y movimientos permanecen en la base SQLite del servidor. Borrar los datos del navegador no elimina los registros de la base. Los registros creados antes de esta migración en `localStorage` no se importan automáticamente y la nueva interfaz no los consulta.
 
 ## Pruebas
 
@@ -113,22 +133,23 @@ Ejecutar toda la suite:
 npm test
 ```
 
-Las pruebas cubren el modelo de usuario, el controlador de usuarios, las rutas y la factory de notificaciones.
+Las pruebas de integración cubren autenticación, aislamiento de movimientos entre usuarios, persistencia SQLite y deshacer. La base aislada de pruebas se crea automáticamente en `tests/finanzapp-test.db`.
 
 ## Arquitectura del proyecto
 
 ```text
 .
 ├── public/
-│   ├── app.js        # Interacción del navegador y persistencia local
+│   ├── app.js        # Interacción de interfaz y llamadas a la API
 │   ├── index.html    # Interfaz de autenticación y movimientos
 │   └── styles.css    # Estilos de la aplicación
 ├── src/
-│   ├── controllers/  # Operaciones CRUD sobre usuarios
+│   ├── app.js        # API, autenticación y reglas de acceso
+│   ├── database.js   # Conexión SQLite
+│   ├── schema.sql    # Tablas e índices SQLite
 │   ├── factories/    # Factory de notificaciones
 │   ├── models/       # Modelo de usuario
-│   ├── routes/       # Rutas CRUD de usuarios
-│   └── index.js      # Servidor Express y archivos estáticos
+│   └── index.js      # Inicio del servidor Express
 ├── tests/
 │   ├── integration/  # Pruebas de integración
 │   └── unit/         # Pruebas unitarias
@@ -140,12 +161,9 @@ Las pruebas cubren el modelo de usuario, el controlador de usuarios, las rutas y
 
 ## Estado y próximos pasos
 
-El proyecto cuenta con una interfaz funcional y una base modular en el servidor. Entre las mejoras previstas se encuentran:
+El proyecto cuenta con una interfaz funcional y un backend conectado a SQLite. Entre las mejoras previstas se encuentran:
 
-- Integrar usuarios y movimientos con una base de datos y un backend completo.
-- Proteger rutas y autenticar usuarios con JWT.
-- Cifrar contraseñas con bcrypt.
-- Completar las operaciones de la API de usuarios.
+- Agregar gestión de perfiles de usuario.
 - Completar el envío de notificaciones por correo mediante la factory existente.
 
 ## Integrantes
