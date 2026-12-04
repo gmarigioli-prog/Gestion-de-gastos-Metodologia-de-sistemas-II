@@ -72,6 +72,51 @@ describe("API con SQLite", () => {
     expect((await luisMovements.json()).movements).toEqual([]);
   });
 
+  it("deshace movimientos restaurando el memento de SQLite solo para ese usuario", async () => {
+    const ana = await register("ana-undo");
+    const luis = await register("luis-undo");
+    const postMovement = (cookie, description, amount) => request("/api/movements", {
+      cookie,
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        type: "ingreso",
+        description,
+        amount,
+        date: "2026-11-27"
+      })
+    });
+
+    await postMovement(ana.cookie, "Estado previo", 100);
+    await postMovement(ana.cookie, "Movimiento a deshacer", 25);
+    await postMovement(luis.cookie, "Movimiento de Luis", 50);
+
+    const undone = await request("/api/movements/undo", {
+      cookie: ana.cookie,
+      method: "POST"
+    });
+    expect(undone.status).toBe(200);
+    expect((await undone.json()).movements.map(({ description }) => description))
+      .toEqual(["Estado previo"]);
+
+    const luisMovements = await request("/api/movements", { cookie: luis.cookie });
+    expect((await luisMovements.json()).movements.map(({ description }) => description))
+      .toEqual(["Movimiento de Luis"]);
+
+    const undoneAgain = await request("/api/movements/undo", {
+      cookie: ana.cookie,
+      method: "POST"
+    });
+    expect(undoneAgain.status).toBe(200);
+    expect((await undoneAgain.json()).movements).toEqual([]);
+
+    const noMoreUndo = await request("/api/movements/undo", {
+      cookie: ana.cookie,
+      method: "POST"
+    });
+    expect(noMoreUndo.status).toBe(404);
+  });
+
   it("valida movimientos y revoca la sesión al cerrar sesión", async () => {
     const { cookie } = await register("marta");
     const duplicate = await register("MARTA");

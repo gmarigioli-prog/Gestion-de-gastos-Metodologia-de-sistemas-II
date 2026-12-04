@@ -26,6 +26,55 @@ function movementResponse(database, userId) {
 }
 
 export function createMovementController(database) {
+  const createMovement = database.transaction((userId, movement) => {
+    const previousState = database.prepare(`
+      SELECT id, type, description, amount, date, created_at
+      FROM movements
+      WHERE user_id = ?
+      ORDER BY created_at DESC, id DESC
+    `).all(userId);
+
+    database.prepare(`
+      INSERT INTO movement_mementos (user_id, state_json)
+      VALUES (?, ?)
+    `).run(userId, JSON.stringify(previousState));
+    database.prepare(`
+      INSERT INTO movements (user_id, type, description, amount, date)
+      VALUES (?, ?, ?, ?, ?)
+    `).run(userId, movement.type, movement.description, movement.amount, movement.date);
+  });
+
+  const restorePreviousState = database.transaction((userId) => {
+    const memento = database.prepare(`
+      SELECT id, state_json
+      FROM movement_mementos
+      WHERE user_id = ?
+      ORDER BY id DESC
+      LIMIT 1
+    `).get(userId);
+    if (!memento) return false;
+
+    const previousState = JSON.parse(memento.state_json);
+    database.prepare("DELETE FROM movements WHERE user_id = ?").run(userId);
+    const restoreMovement = database.prepare(`
+      INSERT INTO movements (id, user_id, type, description, amount, date, created_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?)
+    `);
+    for (const movement of previousState) {
+      restoreMovement.run(
+        movement.id,
+        userId,
+        movement.type,
+        movement.description,
+        movement.amount,
+        movement.date,
+        movement.created_at
+      );
+    }
+    database.prepare("DELETE FROM movement_mementos WHERE id = ?").run(memento.id);
+    return true;
+  });
+
   function list(request, response) {
     return response.json(movementResponse(database, request.userId));
   }
@@ -45,24 +94,17 @@ export function createMovementController(database) {
       return response.status(400).json({ error: "Los datos del movimiento no son válidos." });
     }
 
-    database.prepare(`
-      INSERT INTO movements (user_id, type, description, amount, date)
-      VALUES (?, ?, ?, ?, ?)
-    `).run(request.userId, type, description.trim(), amount, date);
+    createMovement(request.userId, {
+      type,
+      description: description.trim(),
+      amount,
+      date
+    });
     return response.status(201).json(movementResponse(database, request.userId));
   }
 
   function undo(request, response) {
-    const result = database.prepare(`
-      DELETE FROM movements
-      WHERE id = (
-        SELECT id FROM movements
-        WHERE user_id = ?
-        ORDER BY created_at DESC, id DESC
-        LIMIT 1
-      )
-    `).run(request.userId);
-    if (result.changes === 0) {
+    if (!restorePreviousState(request.userId)) {
       return response.status(404).json({ error: "No hay movimientos para deshacer." });
     }
     return response.json(movementResponse(database, request.userId));
