@@ -1,23 +1,20 @@
-import express from "express";
-import path from "node:path";
-import { fileURLToPath } from "node:url";
+import "dotenv/config";
+import { createApp } from "./app.js";
+import { database } from "./database.js";
 
-const app = express();
 const port = process.env.PORT || 3000;
-const __filename = fileURLToPath(import.meta.url);
-const __dirname = path.dirname(__filename);
+const app = createApp();
 
-app.use(express.json());
-app.use(express.static(path.join(__dirname, "..", "public")));
-
-app.get("/health", (_request, response) => {
-  response.json({ status: "ok" });
-});
-
-app.get("*", (_request, response) => {
-  response.sendFile(path.join(__dirname, "..", "public", "index.html"));
-});
-
-app.listen(port, () => {
+const server = app.listen(port, () => {
   console.log(`Gestor de gastos disponible en http://localhost:${port}`);
 });
+
+function shutdown() {
+  server.close(() => {
+    database.close();
+    process.exit(0);
+  });
+}
+
+process.on("SIGINT", shutdown);
+process.on("SIGTERM", shutdown);

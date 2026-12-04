@@ -1,46 +1,40 @@
 // @vitest-environment jsdom
 
-import { readFileSync } from 'node:fs';
-import { resolve } from 'node:path';
-import { TextEncoder } from 'node:util';
-import { webcrypto } from 'node:crypto';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-const USERS_KEY = 'finanzapp-usuarios';
-const SESSION_KEY = 'finanzapp-sesion';
-const page = readFileSync(resolve(process.cwd(), 'public/index.html'), 'utf8');
+const page = readFileSync(resolve(process.cwd(), "public/index.html"), "utf8");
 
-async function cargarApp() {
+async function loadApp() {
   vi.resetModules();
   document.open();
   document.write(page);
   document.close();
-  await import('../../public/app.js');
+  await import("../../public/app.js");
 }
 
-async function formaAutenticacion(username, password, register = false) {
-  if (register) document.querySelector('#auth-switch').click();
+function response(status, body = null) {
+  return {
+    ok: status >= 200 && status < 300,
+    status,
+    json: async () => body
+  };
+}
 
-  document.querySelector('#auth-username').value = username;
-  document.querySelector('#auth-password').value = password;
-  document.querySelector('#auth-form').dispatchEvent(
-    new Event('submit', { bubbles: true, cancelable: true })
+async function submitAuth(username, password, register = false) {
+  if (register) document.querySelector("#auth-switch").click();
+  document.querySelector("#auth-username").value = username;
+  document.querySelector("#auth-password").value = password;
+  document.querySelector("#auth-form").dispatchEvent(
+    new Event("submit", { bubbles: true, cancelable: true })
   );
-}
-
-async function hashContrasena(username, password) {
-  const data = new TextEncoder().encode(`${username}:${password}`);
-  const buffer = await webcrypto.subtle.digest('SHA-256', data);
-  return Array.from(new Uint8Array(buffer))
-    .map((byte) => byte.toString(16).padStart(2, '0'))
-    .join('');
 }
 
 beforeEach(async () => {
   localStorage.clear();
-  vi.stubGlobal('crypto', webcrypto);
-  vi.stubGlobal('TextEncoder', TextEncoder);
-  await cargarApp();
+  vi.stubGlobal("fetch", vi.fn().mockResolvedValue(response(401, { error: "Debes iniciar sesión." })));
+  await loadApp();
 });
 
 afterEach(() => {
@@ -48,74 +42,63 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-describe('Autenticación de usuarios', () => {
-  it('registra un nombre de usuario y comienza una sesión', async () => {
-    await formaAutenticacion(' Marta ', 'example-password', true);
-
-    await vi.waitFor(() => {
-      expect(localStorage.getItem(SESSION_KEY)).toBe('marta');
+describe("Autenticación de usuarios", () => {
+  it("envía el registro al servidor y no persiste credenciales en el navegador", async () => {
+    fetch.mockImplementation(async (url) => {
+      if (url === "/api/auth/register") return response(201, { username: "marta" });
+      if (url === "/api/movements") {
+        return response(200, {
+          movements: [],
+          totals: { ingreso: 0, gasto: 0, ahorro: 0, balance: 0 }
+        });
+      }
+      return response(401, { error: "Debes iniciar sesión." });
     });
 
-    const users = JSON.parse(localStorage.getItem(USERS_KEY));
-    expect(users.marta.hash).toMatch(/^[a-f0-9]{64}$/);
-    expect(users.marta.hash).not.toBe('example-password');
-    expect(document.querySelector('#auth-screen').hidden).toBe(true);
-    expect(document.querySelector('#app').hidden).toBe(false);
-    expect(document.querySelector('#user-label').textContent).toBe('Hola, marta');
+    await submitAuth(" Marta ", "example-password", true);
+    await vi.waitFor(() => expect(document.querySelector("#app").hidden).toBe(false));
+
+    expect(fetch).toHaveBeenCalledWith("/api/auth/register", expect.objectContaining({
+      method: "POST",
+      body: JSON.stringify({ username: " Marta ", password: "example-password" })
+    }));
+    expect(localStorage.length).toBe(0);
+    expect(document.querySelector("#user-label").textContent).toBe("Hola, marta");
   });
 
-  it('rechaza nombres de usuario duplicados sin reemplazar la cuenta existente', async () => {
-    const existingUsers = { marta: { hash: 'existing-hash' } };
-    localStorage.setItem(USERS_KEY, JSON.stringify(existingUsers));
+  it("muestra los errores devueltos por el backend", async () => {
+    fetch.mockImplementation(async (url) => (
+      url === "/api/auth/register"
+        ? response(409, { error: "Ese usuario ya existe." })
+        : response(401, { error: "Debes iniciar sesión." })
+    ));
 
-    await formaAutenticacion('Marta', 'another-password', true);
+    await submitAuth("marta", "example-password", true);
+    await vi.waitFor(() => expect(document.querySelector("#auth-error").hidden).toBe(false));
 
-    await vi.waitFor(() => {
-      expect(document.querySelector('#auth-error').hidden).toBe(false);
-    });
-
-    expect(document.querySelector('#auth-error').textContent).toBe('Ese usuario ya existe.');
-    expect(JSON.parse(localStorage.getItem(USERS_KEY))).toEqual(existingUsers);
-    expect(localStorage.getItem(SESSION_KEY)).toBeNull();
+    expect(document.querySelector("#auth-error").textContent).toBe("Ese usuario ya existe.");
+    expect(localStorage.length).toBe(0);
   });
 
-  it('acepta credenciales válidas y rechaza una contraseña incorrecta', async () => {
-    const username = 'ana';
-    const password = 'contrasena-correcta';
-    localStorage.setItem(
-      USERS_KEY,
-      JSON.stringify({ [username]: { hash: await hashContrasena(username, password) } })
-    );
-
-    await formaAutenticacion(username, 'contrasena-incorrecta');
-
-    await vi.waitFor(() => {
-      expect(document.querySelector('#auth-error').hidden).toBe(false);
+  it("restaura una sesión del servidor y la cierra mediante la API", async () => {
+    fetch.mockImplementation(async (url, options = {}) => {
+      if (url === "/api/auth/me") return response(200, { username: "ana" });
+      if (url === "/api/movements") {
+        return response(200, {
+          movements: [],
+          totals: { ingreso: 0, gasto: 0, ahorro: 0, balance: 0 }
+        });
+      }
+      if (url === "/api/auth/logout") return response(204);
+      return response(401, { error: "Debes iniciar sesión." });
     });
-    expect(localStorage.getItem(SESSION_KEY)).toBeNull();
-    expect(document.querySelector('#auth-screen').hidden).toBe(false);
+    await loadApp();
 
-    await formaAutenticacion(username, password);
+    await vi.waitFor(() => expect(document.querySelector("#app").hidden).toBe(false));
+    document.querySelector("#logout-button").click();
+    await vi.waitFor(() => expect(document.querySelector("#auth-screen").hidden).toBe(false));
 
-    await vi.waitFor(() => {
-      expect(localStorage.getItem(SESSION_KEY)).toBe(username);
-    });
-    expect(document.querySelector('#app').hidden).toBe(false);
-  });
-
-  it('restaura una sesión guardada y la limpia al cerrar sesión', async () => {
-    localStorage.setItem(USERS_KEY, JSON.stringify({ ana: { hash: 'saved-hash' } }));
-    localStorage.setItem(SESSION_KEY, 'ana');
-    await cargarApp();
-
-    expect(document.querySelector('#auth-screen').hidden).toBe(true);
-    expect(document.querySelector('#app').hidden).toBe(false);
-
-    document.querySelector('#logout-button').click();
-
-    expect(localStorage.getItem(SESSION_KEY)).toBeNull();
-    expect(localStorage.getItem(USERS_KEY)).not.toBeNull();
-    expect(document.querySelector('#auth-screen').hidden).toBe(false);
-    expect(document.querySelector('#app').hidden).toBe(true);
+    expect(fetch).toHaveBeenCalledWith("/api/auth/logout", expect.objectContaining({ method: "POST" }));
+    expect(localStorage.length).toBe(0);
   });
 });

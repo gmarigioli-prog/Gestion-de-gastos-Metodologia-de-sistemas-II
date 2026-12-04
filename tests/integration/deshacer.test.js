@@ -1,50 +1,39 @@
 // @vitest-environment jsdom
 
-import { readFileSync } from 'node:fs';
-import { resolve } from 'node:path';
-import { TextEncoder } from 'node:util';
-import { webcrypto } from 'node:crypto';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-const SESSION_KEY = 'finanzapp-sesion';
-const page = readFileSync(resolve(process.cwd(), 'public/index.html'), 'utf8');
+const page = readFileSync(resolve(process.cwd(), "public/index.html"), "utf8");
 
-async function cargarApp() {
+async function loadApp() {
   vi.resetModules();
   document.open();
   document.write(page);
   document.close();
-  await import('../../public/app.js');
+  await import("../../public/app.js");
 }
 
-async function registroInicial(username) {
-  document.querySelector('#auth-switch').click();
-  document.querySelector('#auth-username').value = username;
-  document.querySelector('#auth-password').value = 'example-password';
-  document.querySelector('#auth-form').dispatchEvent(
-    new Event('submit', { bubbles: true, cancelable: true })
-  );
-
-  await vi.waitFor(() => {
-    expect(localStorage.getItem(SESSION_KEY)).toBe(username);
-  });
+function response(status, body = null) {
+  return {
+    ok: status >= 200 && status < 300,
+    status,
+    json: async () => body
+  };
 }
 
-function anadirAccion({ type, description, amount }) {
-  document.querySelector('#movement-type').value = type;
-  document.querySelector('#movement-description').value = description;
-  document.querySelector('#movement-amount').value = String(amount);
-  document.querySelector('#movement-date').value = '2026-11-27';
-  document.querySelector('#movement-form').dispatchEvent(
-    new Event('submit', { bubbles: true, cancelable: true })
-  );
+function movementState(movements) {
+  const totals = movements.reduce((result, movement) => {
+    result[movement.type] += movement.amount;
+    return result;
+  }, { ingreso: 0, gasto: 0, ahorro: 0 });
+  totals.balance = totals.ingreso - totals.gasto - totals.ahorro;
+  return { movements: [...movements], totals };
 }
 
-beforeEach(async () => {
+beforeEach(() => {
   localStorage.clear();
-  vi.stubGlobal('crypto', webcrypto);
-  vi.stubGlobal('TextEncoder', TextEncoder);
-  await cargarApp();
+  vi.stubGlobal("fetch", vi.fn());
 });
 
 afterEach(() => {
@@ -52,31 +41,50 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-describe('Deshacer movimientos', () => {
-  it('restaura los estados anteriores y persiste cada deshacer', async () => {
-    await registroInicial('ana');
+describe("Movimientos", () => {
+  it("envía altas y deshacer al backend y muestra la respuesta", async () => {
+    let movements = [];
+    fetch.mockImplementation(async (url, options = {}) => {
+      if (url === "/api/auth/me") return response(200, { username: "ana" });
+      if (url === "/api/movements" && options.method === "POST") {
+        movements = [{ ...JSON.parse(options.body), id: 1 }, ...movements];
+        return response(201, movementState(movements));
+      }
+      if (url === "/api/movements/undo") {
+        movements = movements.slice(1);
+        return response(200, movementState(movements));
+      }
+      if (url === "/api/movements") return response(200, movementState(movements));
+      return response(401, { error: "Debes iniciar sesión." });
+    });
 
-    anadirAccion({ type: 'gasto', description: 'Comida', amount: 25 });
-    anadirAccion({ type: 'ingreso', description: 'Sueldo', amount: 1000 });
+    await loadApp();
+    await vi.waitFor(() => expect(document.querySelector("#app").hidden).toBe(false));
 
-    const storedMovementsKey = 'finanzapp-movimientos:ana';
-    const savedMovements = JSON.parse(localStorage.getItem(storedMovementsKey));
-    const undoButton = document.querySelector('#undo-button');
-    expect(savedMovements.map(({ description }) => description)).toEqual(['Sueldo', 'Comida']);
-    expect(undoButton.disabled).toBe(false);
+    document.querySelector("#movement-type").value = "ingreso";
+    document.querySelector("#movement-description").value = "Sueldo";
+    document.querySelector("#movement-amount").value = "1000000";
+    document.querySelector("#movement-date").value = "2026-11-27";
+    document.querySelector("#movement-form").dispatchEvent(
+      new Event("submit", { bubbles: true, cancelable: true })
+    );
 
-    undoButton.click();
+    await vi.waitFor(() => expect(document.querySelector(".movement-description")?.textContent).toBe("Sueldo"));
+    expect(fetch).toHaveBeenCalledWith("/api/movements", expect.objectContaining({
+      method: "POST",
+      body: JSON.stringify({
+        type: "ingreso",
+        description: "Sueldo",
+        amount: 1000000,
+        date: "2026-11-27"
+      })
+    }));
+    expect(document.querySelector("#income-total").textContent).toContain("1.000.000");
+    expect(localStorage.length).toBe(0);
 
-    expect(JSON.parse(localStorage.getItem(storedMovementsKey))).toEqual([savedMovements[1]]);
-    expect(
-      Array.from(document.querySelectorAll('.movement-description'), (node) => node.textContent)
-    ).toEqual(['Comida']);
-    expect(undoButton.disabled).toBe(false);
-
-    undoButton.click();
-
-    expect(JSON.parse(localStorage.getItem(storedMovementsKey))).toEqual([]);
-    expect(document.querySelector('#movement-list').innerHTML).toBe('');
-    expect(undoButton.disabled).toBe(true);
+    document.querySelector("#undo-button").click();
+    await vi.waitFor(() => expect(document.querySelector("#empty-state").hidden).toBe(false));
+    expect(fetch).toHaveBeenCalledWith("/api/movements/undo", expect.objectContaining({ method: "POST" }));
+    expect(localStorage.length).toBe(0);
   });
 });
