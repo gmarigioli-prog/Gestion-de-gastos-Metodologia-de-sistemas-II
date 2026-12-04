@@ -135,6 +135,22 @@ npm test
 
 Las pruebas de integración cubren autenticación, aislamiento de movimientos entre usuarios, persistencia SQLite y deshacer. La base aislada de pruebas se crea automáticamente en `tests/finanzapp-test.db`.
 
+### Prueba End to End
+
+Instalar Chromium de Playwright una vez:
+
+```bash
+npx playwright install chromium
+```
+
+Ejecutar el flujo completo desde el navegador:
+
+```bash
+npm run test:e2e
+```
+
+La prueba inicia la aplicación en un servidor aislado y usa `tests/finanzapp-e2e.db`, sin reutilizar la base de datos de desarrollo. Recorre el registro, la creación de ingresos, gastos y ahorros, el cálculo de totales, la persistencia tras recargar, deshacer y volver a iniciar sesión.
+
 ## Arquitectura del proyecto
 
 ```text
